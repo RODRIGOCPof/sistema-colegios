@@ -7,14 +7,14 @@ SET @col := (SELECT COUNT(*) FROM information_schema.columns
              WHERE table_schema = DATABASE() AND table_name = 'apoderados' AND column_name = 'usuario_id');
 SET @sql := IF(@col = 0,
     'ALTER TABLE apoderados ADD COLUMN usuario_id INT NULL AFTER email',
-    'SELECT 1');
+    'DO 0');
 PREPARE st FROM @sql; EXECUTE st; DEALLOCATE PREPARE st;
 
 SET @idx := (SELECT COUNT(*) FROM information_schema.statistics
              WHERE table_schema = DATABASE() AND table_name = 'apoderados' AND index_name = 'uk_apoderado_usuario');
 SET @sql := IF(@idx = 0,
     'CREATE UNIQUE INDEX uk_apoderado_usuario ON apoderados (colegio_id, usuario_id)',
-    'SELECT 1');
+    'DO 0');
 PREPARE st FROM @sql; EXECUTE st; DEALLOCATE PREPARE st;
 
 CREATE TABLE IF NOT EXISTS notificaciones (

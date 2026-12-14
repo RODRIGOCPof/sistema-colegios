@@ -56,47 +56,59 @@ final class VencimientoService
     ): array {
         $dias = max(1, $dias);
         $grupos = [];
+        $sinTelefono = [];
         foreach (self::vencidas($cid) as $cuenta) {
             $apoId = (int) ($cuenta['apoderado_id'] ?? 0);
-            if ($apoId === 0 || trim((string) $cuenta['telefono_whatsapp']) === '') {
+            $telefono = trim((string) $cuenta['telefono_whatsapp']);
+            if ($apoId === 0 || $telefono === '') {
+                $sinTelefono[$cuenta['alumno_id'] . '-' . (int) $cuenta['periodo_id']] = $cuenta['alumno'];
                 continue;
             }
             $key = $apoId . '-' . (int) $cuenta['periodo_id'];
             if (!isset($grupos[$key])) {
                 $grupos[$key] = [
                     'apoderado_id' => $apoId,
-                    'telefono' => trim((string) $cuenta['telefono_whatsapp']),
+                    'telefono' => $telefono,
                     'periodo_id' => (int) $cuenta['periodo_id'],
                     'alumno_id' => (int) $cuenta['alumno_id'],
                     'alumno' => $cuenta['alumno'],
+                    'alumnos' => [],
                     'cantidad' => 0,
                     'saldo' => 0.0,
                     'max_atraso' => 0,
                 ];
             }
+            $grupos[$key]['alumnos'][(int) $cuenta['alumno_id']] = $cuenta['alumno'];
             $grupos[$key]['cantidad']++;
             $grupos[$key]['saldo'] += (float) $cuenta['saldo'];
             $grupos[$key]['max_atraso'] = max($grupos[$key]['max_atraso'], (int) $cuenta['dias_atraso']);
         }
 
         $resultado = ['procesados' => 0, 'enviados' => 0, 'omitidos' => 0, 'fallidos' => 0, 'detalle' => []];
+        foreach ($sinTelefono as $alumno) {
+            $resultado['omitidos']++;
+            $resultado['detalle'][] = ['alumno' => $alumno, 'motivo' => 'sin apoderado/WhatsApp'];
+        }
         foreach ($grupos as $grupo) {
+            $alumnos = array_values($grupo['alumnos']);
+            $etiqueta = count($alumnos) > 1 ? implode(' / ', $alumnos) : $grupo['alumno'];
+
             if (!$forzar && MorosidadService::enviadoRecientemente(
                 $cid, $grupo['apoderado_id'], $grupo['periodo_id'], $dias, 'vencimiento'
             )) {
                 $resultado['omitidos']++;
-                $resultado['detalle'][] = ['alumno' => $grupo['alumno'], 'motivo' => 'ya notificado'];
+                $resultado['detalle'][] = ['alumno' => $etiqueta, 'motivo' => 'ya notificado'];
                 continue;
             }
 
             $mensaje = sprintf(
                 "Aviso de vencimiento — %s\nCuentas vencidas: %d\nSaldo: %s\nDías de atraso: %d\nPor favor regulariza a la brevedad.",
-                $grupo['alumno'], $grupo['cantidad'], money(round($grupo['saldo'], 2)), $grupo['max_atraso']
+                $etiqueta, $grupo['cantidad'], money(round($grupo['saldo'], 2)), $grupo['max_atraso']
             );
 
             if ($dryRun) {
                 $resultado['procesados']++;
-                $resultado['detalle'][] = ['alumno' => $grupo['alumno'], 'motivo' => 'simulado'];
+                $resultado['detalle'][] = ['alumno' => $etiqueta, 'motivo' => 'simulado'];
                 continue;
             }
 
@@ -105,7 +117,7 @@ final class VencimientoService
                 'titulo' => 'Aviso de vencimiento',
                 'mensaje' => $mensaje,
                 'tipo' => 'vencimiento',
-                'alumno' => $grupo['alumno'],
+                'alumno' => $etiqueta,
             ]);
 
             Notificacion::create(
@@ -121,7 +133,7 @@ final class VencimientoService
             } else {
                 $resultado['fallidos']++;
             }
-            $resultado['detalle'][] = ['alumno' => $grupo['alumno'], 'motivo' => $ok ? 'enviado' : 'fallido'];
+            $resultado['detalle'][] = ['alumno' => $etiqueta, 'motivo' => $ok ? 'enviado' : 'fallido'];
         }
 
         return $resultado;

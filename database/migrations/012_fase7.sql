@@ -12,7 +12,7 @@ SET @col := (SELECT COUNT(*) FROM information_schema.columns
              WHERE table_schema = DATABASE() AND table_name = 'recordatorio_envios' AND column_name = 'tipo');
 SET @sql := IF(@col = 0,
     'ALTER TABLE recordatorio_envios ADD COLUMN tipo ENUM("morosidad","vencimiento") NOT NULL DEFAULT "morosidad" AFTER periodo_id',
-    'SELECT 1');
+    'DO 0');
 PREPARE st FROM @sql; EXECUTE st; DEALLOCATE PREPARE st;
 
 ALTER TABLE recordatorio_envios

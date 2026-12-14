@@ -9,7 +9,7 @@ SET @col := (SELECT COUNT(*) FROM information_schema.columns
              WHERE table_schema = DATABASE() AND table_name = 'colegios' AND column_name = 'api_token');
 SET @sql := IF(@col = 0,
     'ALTER TABLE colegios ADD COLUMN api_token CHAR(64) NULL UNIQUE AFTER subdominio',
-    'SELECT 1');
+    'DO 0');
 PREPARE st FROM @sql; EXECUTE st; DEALLOCATE PREPARE st;
 
 UPDATE colegios SET api_token = SHA2(CONCAT(id, '-', subdominio, '-', RAND()), 256)
@@ -19,7 +19,7 @@ SET @col := (SELECT COUNT(*) FROM information_schema.columns
              WHERE table_schema = DATABASE() AND table_name = 'asistencias' AND column_name = 'usuario_id');
 SET @sql := IF(@col = 0,
     'ALTER TABLE asistencias ADD COLUMN usuario_id INT NULL AFTER observacion',
-    'SELECT 1');
+    'DO 0');
 PREPARE st FROM @sql; EXECUTE st; DEALLOCATE PREPARE st;
 
 CREATE TABLE IF NOT EXISTS asistencia_config (

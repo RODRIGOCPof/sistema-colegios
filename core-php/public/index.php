@@ -10,12 +10,16 @@ use App\Controllers\ApiAsistenciaController;
 use App\Controllers\AsistenciaController;
 use App\Controllers\AuthController;
 use App\Controllers\BecaController;
+use App\Controllers\CajaChicaController;
 use App\Controllers\ConceptoPagoController;
+use App\Controllers\ConciliacionController;
 use App\Controllers\ComprobanteController;
 use App\Controllers\CuentaController;
 use App\Controllers\CursoController;
 use App\Controllers\DashboardController;
 use App\Controllers\DocenteController;
+use App\Controllers\FacturacionController;
+use App\Controllers\GastoController;
 use App\Controllers\HorarioController;
 use App\Controllers\InscripcionController;
 use App\Controllers\MatriculaController;
@@ -24,6 +28,7 @@ use App\Controllers\MorosidadController;
 use App\Controllers\NotaController;
 use App\Controllers\NotificacionController;
 use App\Controllers\PortalController;
+use App\Controllers\PresupuestoController;
 use App\Controllers\ReporteController;
 use App\Controllers\RolController;
 use App\Controllers\UsuarioController;
@@ -57,6 +62,11 @@ $moros    = new MorosidadController();
 $monitor  = new MonitoreoController();
 $vence    = new VencimientoController();
 $comprob  = new ComprobanteController();
+$concil   = new ConciliacionController();
+$gasto    = new GastoController();
+$cajaChica = new CajaChicaController();
+$presup   = new PresupuestoController();
+$fact     = new FacturacionController();
 
 $router = new Router();
 
@@ -180,6 +190,38 @@ $router->post('vencimientos/enviar', [$vence, 'enviar']);
 $router->get('comprobantes', [$comprob, 'index']);
 $router->get('comprobantes/pdf', [$comprob, 'pdf']);
 $router->get('comprobantes/lote', [$comprob, 'lote']);
+
+// Conciliación de pagos
+$router->get('conciliacion', [$concil, 'index']);
+$router->post('conciliacion/revisar', [$concil, 'revisar']);
+
+// Gastos y caja chica
+$router->get('gastos', [$gasto, 'index']);
+$router->post('gastos/store', [$gasto, 'store']);
+$router->post('gastos/anular', [$gasto, 'anular']);
+$router->get('caja_chica', [$cajaChica, 'index']);
+$router->post('caja_chica/crear', [$cajaChica, 'crear']);
+$router->post('caja_chica/ingreso', [$cajaChica, 'ingreso']);
+$router->post('caja_chica/toggle', [$cajaChica, 'toggle']);
+
+// Presupuesto por partidas
+$router->get('presupuesto', [$presup, 'index']);
+$router->post('presupuesto/crear', [$presup, 'crear']);
+$router->post('presupuesto/partida', [$presup, 'partida']);
+$router->post('presupuesto/editar-partida', [$presup, 'editarPartida']);
+$router->post('presupuesto/eliminar-partida', [$presup, 'eliminarPartida']);
+$router->post('presupuesto/aprobar', [$presup, 'aprobar']);
+$router->post('presupuesto/cerrar', [$presup, 'cerrar']);
+$router->post('presupuesto/eliminar', [$presup, 'eliminar']);
+
+// Facturación electrónica
+$router->get('facturacion', [$fact, 'index']);
+$router->get('facturacion/pdf', [$fact, 'pdf']);
+$router->post('facturacion/crear-serie', [$fact, 'crearSerie']);
+$router->post('facturacion/toggle-serie', [$fact, 'toggleSerie']);
+$router->post('facturacion/emitir', [$fact, 'emitir']);
+$router->post('facturacion/anular', [$fact, 'anular']);
+$router->post('facturacion/verificar', [$fact, 'verificar']);
 
 // Monitoreo
 $router->get('monitoreo', [$monitor, 'index']);

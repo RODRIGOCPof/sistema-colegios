@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\Presupuesto;
 use App\Models\Reporte;
 
 /** Consultas y armado de datos para los reportes del panel. */
@@ -22,6 +23,9 @@ final class ReporteService
             'morosidad'  => ['Morosidad', 'Alumnos con saldo pendiente y apoderado'],
             'asistencia_avanzada' => ['Asistencia por sección', 'Puntualidad e incidencias agrupadas'],
             'ocupacion'  => ['Ocupación de secciones', 'Matriculados, vacantes y cupos libres'],
+            'antiguedad' => ['Antigüedad de deuda', 'Saldo por tramos de vencimiento'],
+            'recaudacion' => ['Recaudación por método', 'Cobros por método y rango de fechas'],
+            'consolidado' => ['Finanzas consolidadas', 'Ingresos, egresos, presupuesto y facturación'],
         ];
     }
 
@@ -39,6 +43,9 @@ final class ReporteService
             'morosidad'  => self::morosidad($cid, $f),
             'asistencia_avanzada' => self::asistenciaAvanzada($cid, $f),
             'ocupacion'  => self::ocupacion($cid, $f),
+            'antiguedad' => self::antiguedad($cid, $f),
+            'recaudacion' => self::recaudacion($cid, $f),
+            'consolidado' => self::consolidado($cid, $f),
             default      => throw new \InvalidArgumentException('Reporte no válido.'),
         };
     }
@@ -340,6 +347,216 @@ final class ReporteService
             'widths' => [150, 70, 80, 140, 90, 55, 80],
             'landscape' => true,
             'nota' => 'Deudores con cuentas pendientes o parciales.',
+        ];
+    }
+
+    private static function consolidado(int $cid, array $f): array
+    {
+        $periodoId = (int) ($f['periodo_id'] ?? 0);
+        $desde = (string) ($f['fecha_desde'] ?? '');
+        $hasta = (string) ($f['fecha_hasta'] ?? '');
+
+        $ingresos = Reporte::consolidadoIngresos($cid, $periodoId, $desde, $hasta);
+        $egresos = Reporte::consolidadoEgresos($cid, $periodoId, $desde, $hasta);
+        $categorias = Reporte::consolidadoCategorias($cid, $periodoId, $desde, $hasta);
+        $facturacion = Reporte::consolidadoFacturacion($cid, $desde, $hasta);
+
+        $totalIngresos = 0.0;
+        $operaciones = 0;
+        foreach ($ingresos as $r) {
+            $totalIngresos += (float) $r['total'];
+            $operaciones += (int) $r['operaciones'];
+        }
+        $totalEgresos = 0.0;
+        $comprobantesGasto = 0;
+        foreach ($egresos as $r) {
+            $totalEgresos += (float) $r['total'];
+            $comprobantesGasto += (int) $r['comprobantes'];
+        }
+
+        $factEmitido = 0.0;
+        $factAnulado = 0.0;
+        $nEmitidos = 0;
+        $nAnulados = 0;
+        foreach ($facturacion as $r) {
+            if ($r['estado'] === 'emitido') {
+                $factEmitido += (float) $r['total'];
+                $nEmitidos += (int) $r['comprobantes'];
+            } else {
+                $factAnulado += (float) $r['total'];
+                $nAnulados += (int) $r['comprobantes'];
+            }
+        }
+
+        $presupuesto = null;
+        foreach (Presupuesto::all($cid) as $p) {
+            if ($p['estado'] === 'aprobado' && ($periodoId === 0 || (int) $p['periodo_id'] === $periodoId)) {
+                $presupuesto = $p;
+                break;
+            }
+        }
+        $resumen = $presupuesto !== null
+            ? Presupuesto::resumen($cid, (int) $presupuesto['id'])
+            : ['partidas' => 0, 'aprobado' => 0.0, 'ejecutado' => 0.0,
+               'disponible' => 0.0, 'avance' => 0, 'excedidas' => 0];
+        $partidas = [];
+        if ($presupuesto !== null) {
+            foreach (Presupuesto::partidas($cid, (int) $presupuesto['id']) as $p) {
+                $partidas[$p['categoria']] = $p;
+            }
+        }
+
+        $rows = [
+            ['Resumen', 'Ingresos cobrados', money($totalIngresos), $operaciones . ' operaciones de pago'],
+            ['Resumen', 'Egresos registrados', money($totalEgresos), $comprobantesGasto . ' comprobantes de gasto'],
+            ['Resumen', 'Resultado operativo', money($totalIngresos - $totalEgresos), 'Ingresos menos egresos'],
+            ['Presupuesto', 'Monto aprobado', money($resumen['aprobado']), $presupuesto['nombre'] ?? 'Sin presupuesto aprobado'],
+            ['Presupuesto', 'Monto ejecutado', money($resumen['ejecutado']), (int) $resumen['partidas'] . ' partidas · avance ' . (int) $resumen['avance'] . '%'],
+            ['Presupuesto', 'Monto disponible', money($resumen['disponible']), (int) $resumen['excedidas'] . ' partidas excedidas'],
+            ['Facturación', 'Comprobantes emitidos', money($factEmitido), $nEmitidos . ' emitidos'],
+            ['Facturación', 'Comprobantes anulados', money($factAnulado), $nAnulados . ' anulados'],
+        ];
+
+        $ingPorMes = [];
+        foreach ($ingresos as $r) {
+            $ingPorMes[$r['mes']] = (float) $r['total'];
+        }
+        $egrPorMes = [];
+        foreach ($egresos as $r) {
+            $egrPorMes[$r['mes']] = (float) $r['total'];
+        }
+        $meses = array_values(array_unique(array_merge(array_keys($ingPorMes), array_keys($egrPorMes))));
+        sort($meses);
+        foreach ($meses as $mes) {
+            $ing = $ingPorMes[$mes] ?? 0.0;
+            $egr = $egrPorMes[$mes] ?? 0.0;
+            $rows[] = [
+                'Mensual', $mes, money($ing - $egr),
+                'Ingresos ' . money($ing) . ' · egresos ' . money($egr),
+            ];
+        }
+
+        foreach ($categorias as $c) {
+            $partida = $partidas[$c['categoria']] ?? null;
+            $aprobado = $partida ? (float) $partida['monto_aprobado'] : 0.0;
+            $disponible = $partida ? (float) $partida['disponible'] : 0.0;
+            $rows[] = [
+                'Categoría', $c['categoria'], money($c['ejecutado']),
+                'Aprobado ' . money($aprobado) . ' · disponible ' . money($disponible)
+                    . ' · ' . (int) $c['comprobantes'] . ' comprobantes',
+            ];
+        }
+
+        $rows[] = [
+            'TOTAL', 'Resultado consolidado', money($totalIngresos - $totalEgresos),
+            'Ingresos ' . money($totalIngresos) . ' · egresos ' . money($totalEgresos),
+        ];
+
+        $partes = [];
+        if ($periodoId > 0) {
+            $partes[] = 'periodo_id=' . $periodoId;
+        }
+        if ($desde !== '') {
+            $partes[] = 'desde ' . $desde;
+        }
+        if ($hasta !== '') {
+            $partes[] = 'hasta ' . $hasta;
+        }
+
+        return [
+            'titulo' => 'Finanzas consolidadas',
+            'headers' => ['Sección', 'Detalle', 'Monto', 'Complemento'],
+            'rows' => $rows,
+            'widths' => [90, 150, 90, 195],
+            'landscape' => true,
+            'nota' => 'Ingresos = pagos cobrados; egresos = gastos registrados; presupuesto = partidas aprobadas; facturación = comprobantes electrónicos. '
+                    . 'Filtros: ' . ($partes === [] ? 'todos los registros' : implode(' · ', $partes)) . '.',
+        ];
+    }
+
+    private static function antiguedad(int $cid, array $f): array
+    {
+        $periodoId = (int) ($f['periodo_id'] ?? 0);
+        $gradoId = (int) ($f['curso_id'] ?? 0);
+        $rows = [];
+        $totales = array_fill(0, 6, 0.0);
+
+        foreach (Reporte::antiguedadCobranza($cid, $periodoId > 0 ? $periodoId : null, $gradoId) as $r) {
+            $buckets = [
+                (float) $r['corriente'], (float) $r['d1_30'], (float) $r['d31_60'],
+                (float) $r['d61_90'], (float) $r['d90_mas'], (float) $r['total'],
+            ];
+            foreach ($buckets as $i => $valor) {
+                $totales[$i] += $valor;
+            }
+            $rows[] = [
+                $r['alumno'], $r['dni'], $r['curso'], $r['apoderado'],
+                money($buckets[0]), money($buckets[1]), money($buckets[2]),
+                money($buckets[3]), money($buckets[4]), money($buckets[5]),
+            ];
+        }
+
+        $rows[] = [
+            'TOTAL', '', '', '',
+            money($totales[0]), money($totales[1]), money($totales[2]),
+            money($totales[3]), money($totales[4]), money($totales[5]),
+        ];
+
+        return [
+            'titulo' => 'Antigüedad de deuda',
+            'headers' => ['Alumno', 'DNI', 'Curso', 'Apoderado', 'Corriente', '1-30 d', '31-60 d', '61-90 d', '+90 d', 'Total'],
+            'rows' => $rows,
+            'widths' => [145, 60, 65, 120, 55, 50, 50, 50, 50, 70],
+            'landscape' => true,
+            'nota' => 'Tramos calculados al ' . date('d/m/Y') . ' según la fecha de vencimiento.',
+        ];
+    }
+
+    private static function recaudacion(int $cid, array $f): array
+    {
+        $periodoId = (int) ($f['periodo_id'] ?? 0);
+        $metodo = (string) ($f['metodo'] ?? 'todos');
+        $desde = (string) ($f['fecha_desde'] ?? '');
+        $hasta = (string) ($f['fecha_hasta'] ?? '');
+
+        $rows = [];
+        $totalOperaciones = 0;
+        $totalMonto = 0.0;
+        foreach (Reporte::recaudacionPorMetodo(
+            $cid, $periodoId > 0 ? $periodoId : null, $metodo, $desde, $hasta
+        ) as $r) {
+            $operaciones = (int) $r['operaciones'];
+            $monto = (float) $r['total'];
+            $totalOperaciones += $operaciones;
+            $totalMonto += $monto;
+            $rows[] = [
+                str_replace('_', ' / ', ucfirst((string) $r['metodo_pago'])),
+                (string) $operaciones,
+                money($monto),
+                (string) $r['primera'],
+                (string) $r['ultima'],
+            ];
+        }
+        $rows[] = ['TOTAL', (string) $totalOperaciones, money($totalMonto), '', ''];
+
+        $partes = [];
+        if ($desde !== '') {
+            $partes[] = 'desde ' . $desde;
+        }
+        if ($hasta !== '') {
+            $partes[] = 'hasta ' . $hasta;
+        }
+        if ($metodo !== '' && $metodo !== 'todos') {
+            $partes[] = 'método ' . str_replace('_', ' / ', ucfirst($metodo));
+        }
+
+        return [
+            'titulo' => 'Recaudación por método de pago',
+            'headers' => ['Método', 'Operaciones', 'Total', 'Primera', 'Última'],
+            'rows' => $rows,
+            'widths' => [150, 90, 100, 85, 85],
+            'landscape' => false,
+            'nota' => 'Rango: ' . ($partes === [] ? 'todo el periodo' : implode(' · ', $partes)) . '.',
         ];
     }
 

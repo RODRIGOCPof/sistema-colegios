@@ -14,9 +14,18 @@ use Throwable;
 /** Cuentas vencidas y avisos automáticos por fecha. */
 final class VencimientoController extends Controller
 {
+    /** Los avisos de deuda solo los gestiona personal administrativo. */
+    private static function soloAdministrativos(): void
+    {
+        if (!Auth::hasRole('superadmin', 'director', 'secretaria', 'tesoreria')) {
+            abort(403, 'Solo el personal administrativo puede gestionar avisos de vencimiento.');
+        }
+    }
+
     public function index(): void
     {
         RbacMiddleware::forModule('notificaciones');
+        self::soloAdministrativos();
         $cid = Auth::colegioId() ?? 0;
         $cuentas = VencimientoService::vencidas($cid);
         $saldo = 0.0;
@@ -36,6 +45,7 @@ final class VencimientoController extends Controller
     public function enviar(): void
     {
         RbacMiddleware::forModule('notificaciones');
+        self::soloAdministrativos();
         if (!verify_csrf()) {
             Session::flash('errors', ['csrf' => 'Token inválido.']);
             $this->redirect(url('vencimientos'));

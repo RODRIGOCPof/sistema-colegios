@@ -545,3 +545,205 @@ INSERT IGNORE INTO rol_modulo (rol, modulo_id)
 SELECT r.rol, m.id FROM modulos m
 CROSS JOIN (SELECT 'director' AS rol UNION ALL SELECT 'secretaria' UNION ALL SELECT 'tesoreria') r
 WHERE m.clave = 'control_pdf';
+
+-- Fase 8: conciliación de pagos
+CREATE TABLE IF NOT EXISTS conciliacion_revisiones (
+    colegio_id INT NOT NULL,
+    clave CHAR(40) NOT NULL,
+    tipo VARCHAR(30) NOT NULL,
+    revisado_por INT NULL,
+    revisado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    nota VARCHAR(255) NULL,
+    PRIMARY KEY (colegio_id, clave),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (revisado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO modulos (clave, nombre, descripcion, color, ruta, orden, activo)
+VALUES ('conciliacion', 'Conciliación', 'Detección de pagos duplicados e inconsistencias',
+        '#0EA5E9', 'index.php?r=conciliacion', 82, 1)
+ON DUPLICATE KEY UPDATE ruta = VALUES(ruta), activo = 1;
+
+INSERT IGNORE INTO rol_modulo (rol, modulo_id)
+SELECT r.rol, m.id FROM modulos m
+CROSS JOIN (SELECT 'superadmin' AS rol UNION ALL SELECT 'director' UNION ALL SELECT 'tesoreria') r
+WHERE m.clave = 'conciliacion';
+
+-- Fase 9: gastos y caja chica
+CREATE TABLE IF NOT EXISTS cajas_chicas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    nombre VARCHAR(80) NOT NULL,
+    responsable VARCHAR(120) NULL,
+    fondo_inicial DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    activo TINYINT(1) NOT NULL DEFAULT 1,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_caja_colegio_nombre (colegio_id, nombre),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS gastos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    periodo_id INT NOT NULL,
+    caja_chica_id INT NULL,
+    usuario_id INT NOT NULL,
+    categoria VARCHAR(60) NOT NULL,
+    descripcion VARCHAR(180) NOT NULL,
+    proveedor VARCHAR(120) NULL,
+    comprobante_tipo ENUM('boleta', 'factura', 'recibo', 'otro') NOT NULL DEFAULT 'boleta',
+    comprobante_numero VARCHAR(40) NULL,
+    monto DECIMAL(10,2) NOT NULL,
+    metodo_pago ENUM('efectivo', 'yape_plin', 'transferencia', 'tarjeta') NOT NULL DEFAULT 'efectivo',
+    fecha_gasto DATE NOT NULL,
+    estado ENUM('registrado', 'anulado') NOT NULL DEFAULT 'registrado',
+    anulado_por INT NULL,
+    anulado_en TIMESTAMP NULL,
+    motivo_anulacion VARCHAR(255) NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_gasto_colegio_fecha (colegio_id, fecha_gasto),
+    INDEX idx_gasto_colegio_estado (colegio_id, estado),
+    INDEX idx_gasto_colegio_categoria (colegio_id, categoria),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (periodo_id) REFERENCES periodos_escolares(id) ON DELETE CASCADE,
+    FOREIGN KEY (caja_chica_id) REFERENCES cajas_chicas(id) ON DELETE SET NULL,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE RESTRICT,
+    FOREIGN KEY (anulado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS caja_chica_movimientos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    caja_chica_id INT NOT NULL,
+    usuario_id INT NOT NULL,
+    gasto_id INT NULL,
+    tipo ENUM('ingreso', 'egreso') NOT NULL,
+    monto DECIMAL(10,2) NOT NULL,
+    descripcion VARCHAR(180) NOT NULL,
+    fecha DATE NOT NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_caja_mov_colegio_fecha (colegio_id, fecha),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (caja_chica_id) REFERENCES cajas_chicas(id) ON DELETE CASCADE,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE RESTRICT,
+    FOREIGN KEY (gasto_id) REFERENCES gastos(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO cajas_chicas (colegio_id, nombre, fondo_inicial)
+SELECT c.id, 'Caja Chica General', 0.00
+FROM colegios c
+WHERE NOT EXISTS (
+    SELECT 1 FROM cajas_chicas cc
+    WHERE cc.colegio_id = c.id AND cc.nombre = 'Caja Chica General'
+);
+
+UPDATE modulos SET ruta = 'index.php?r=gastos' WHERE clave = 'gastos';
+UPDATE modulos SET ruta = 'index.php?r=caja_chica' WHERE clave = 'caja_chica';
+
+INSERT IGNORE INTO rol_modulo (rol, modulo_id)
+SELECT r.rol, m.id FROM modulos m
+CROSS JOIN (SELECT 'superadmin' AS rol UNION ALL SELECT 'director' UNION ALL SELECT 'tesoreria') r
+WHERE m.clave IN ('gastos', 'caja_chica');
+
+-- Fase 10: presupuesto por partidas
+CREATE TABLE IF NOT EXISTS presupuestos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    periodo_id INT NOT NULL,
+    nombre VARCHAR(80) NOT NULL,
+    descripcion VARCHAR(255) NULL,
+    estado ENUM('borrador', 'aprobado', 'cerrado') NOT NULL DEFAULT 'borrador',
+    aprobado_por INT NULL,
+    aprobado_en TIMESTAMP NULL,
+    cerrado_en TIMESTAMP NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_presupuesto_colegio_periodo_nombre (colegio_id, periodo_id, nombre),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (periodo_id) REFERENCES periodos_escolares(id) ON DELETE CASCADE,
+    FOREIGN KEY (aprobado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS presupuesto_partidas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    presupuesto_id INT NOT NULL,
+    categoria VARCHAR(60) NOT NULL,
+    monto_aprobado DECIMAL(10,2) NOT NULL,
+    notas VARCHAR(255) NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_partida_presupuesto_categoria (presupuesto_id, categoria),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (presupuesto_id) REFERENCES presupuestos(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+UPDATE modulos SET ruta = 'index.php?r=presupuesto' WHERE clave = 'presupuesto';
+
+INSERT IGNORE INTO rol_modulo (rol, modulo_id)
+SELECT r.rol, m.id FROM modulos m
+CROSS JOIN (SELECT 'superadmin' AS rol UNION ALL SELECT 'director' UNION ALL SELECT 'tesoreria') r
+WHERE m.clave = 'presupuesto';
+
+-- Fase 11: facturación electrónica
+CREATE TABLE IF NOT EXISTS facturacion_series (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    tipo ENUM('boleta', 'factura') NOT NULL,
+    serie VARCHAR(10) NOT NULL,
+    correlativo INT NOT NULL DEFAULT 0,
+    activo TINYINT(1) NOT NULL DEFAULT 1,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_serie_colegio_tipo_serie (colegio_id, tipo, serie),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS comprobantes_electronicos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    colegio_id INT NOT NULL,
+    serie_id INT NOT NULL,
+    pago_id INT NOT NULL,
+    tipo ENUM('boleta', 'factura') NOT NULL,
+    serie VARCHAR(10) NOT NULL,
+    correlativo INT NOT NULL,
+    numero VARCHAR(25) NOT NULL,
+    cliente_documento VARCHAR(15) NOT NULL,
+    cliente_nombre VARCHAR(150) NOT NULL,
+    fecha_emision DATE NOT NULL,
+    monto DECIMAL(10,2) NOT NULL,
+    moneda CHAR(3) NOT NULL DEFAULT 'PEN',
+    estado ENUM('emitido', 'anulado') NOT NULL DEFAULT 'emitido',
+    firma CHAR(64) NOT NULL,
+    proveedor ENUM('simulado') NOT NULL DEFAULT 'simulado',
+    respuesta VARCHAR(120) NULL,
+    anulado_por INT NULL,
+    anulado_en TIMESTAMP NULL,
+    motivo_anulacion VARCHAR(255) NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_factura_numero (colegio_id, tipo, serie, correlativo),
+    UNIQUE KEY uk_factura_pago (pago_id),
+    INDEX idx_factura_colegio_fecha (colegio_id, fecha_emision),
+    FOREIGN KEY (colegio_id) REFERENCES colegios(id) ON DELETE CASCADE,
+    FOREIGN KEY (serie_id) REFERENCES facturacion_series(id) ON DELETE RESTRICT,
+    FOREIGN KEY (pago_id) REFERENCES pagos(id) ON DELETE RESTRICT,
+    FOREIGN KEY (anulado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO facturacion_series (colegio_id, tipo, serie, correlativo)
+SELECT c.id, 'boleta', 'B001', 0 FROM colegios c
+WHERE NOT EXISTS (
+    SELECT 1 FROM facturacion_series s
+    WHERE s.colegio_id = c.id AND s.tipo = 'boleta' AND s.serie = 'B001'
+);
+
+INSERT INTO facturacion_series (colegio_id, tipo, serie, correlativo)
+SELECT c.id, 'factura', 'F001', 0 FROM colegios c
+WHERE NOT EXISTS (
+    SELECT 1 FROM facturacion_series s
+    WHERE s.colegio_id = c.id AND s.tipo = 'factura' AND s.serie = 'F001'
+);
+
+UPDATE modulos SET ruta = 'index.php?r=facturacion' WHERE clave = 'facturacion';
+
+INSERT IGNORE INTO rol_modulo (rol, modulo_id)
+SELECT r.rol, m.id FROM modulos m
+CROSS JOIN (SELECT 'superadmin' AS rol UNION ALL SELECT 'director' UNION ALL SELECT 'tesoreria') r
+WHERE m.clave = 'facturacion';

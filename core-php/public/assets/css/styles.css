@@ -710,6 +710,21 @@ html[data-theme="light"] .badge-info { color: #1d4ed8; }
 }
 
 .inline-form { display: inline-flex; }
+.inline-form input[type="text"],
+.inline-form input[type="number"] {
+    height: 32px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--input); color: var(--text); font-size: 12px; outline: 0;
+}
+.inline-form input[type="text"]:focus,
+.inline-form input[type="number"]:focus {
+    border-color: rgba(59,130,246,.6); box-shadow: 0 0 0 3px rgba(59,130,246,.12);
+}
+.budget-bar {
+    width: 120px; height: 6px; border-radius: 99px; overflow: hidden;
+    background: var(--border); margin-bottom: 4px;
+}
+.budget-bar span { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
+.budget-bar.excedida span { background: var(--danger); }
 .mini-select {
     height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px;
     background: var(--input); color: var(--text); font-size: 11px;

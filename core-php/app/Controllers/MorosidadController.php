@@ -14,9 +14,18 @@ use Throwable;
 /** Vista y disparo manual de recordatorios de morosidad. */
 final class MorosidadController extends Controller
 {
+    /** Los avisos de deuda solo los gestiona personal administrativo. */
+    private static function soloAdministrativos(): void
+    {
+        if (!Auth::hasRole('superadmin', 'director', 'secretaria', 'tesoreria')) {
+            abort(403, 'Solo el personal administrativo puede gestionar recordatorios de deuda.');
+        }
+    }
+
     public function index(): void
     {
         RbacMiddleware::forModule('notificaciones');
+        self::soloAdministrativos();
         $cid = Auth::colegioId() ?? 0;
         $deudores = MorosidadService::deudores($cid);
         $saldo = 0.0;
@@ -36,6 +45,7 @@ final class MorosidadController extends Controller
     public function enviar(): void
     {
         RbacMiddleware::forModule('notificaciones');
+        self::soloAdministrativos();
         if (!verify_csrf()) {
             Session::flash('errors', ['csrf' => 'Token inválido.']);
             $this->redirect(url('morosidad'));
